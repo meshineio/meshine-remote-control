@@ -90,7 +90,11 @@ func NewScreen(sessionBus, systemBus *dbus.Conn) *Screen {
 			continue
 		}
 
-		max, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		// Without a positive maximum, no percentage can be read or set.
+		max, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || max <= 0 {
+			continue
+		}
 
 		s.brightnessDeviceName = e.Name()
 		s.brightnessFilePath = filepath.Join(full, "brightness")
@@ -127,6 +131,11 @@ func (s *Screen) IsLocked() (bool, error) {
 	var active bool
 	err := obj.Call(s.lockProvider.iface+"."+s.lockProvider.active, 0).Store(&active)
 	return active, err
+}
+
+// HasBrightness reports whether the screen's brightness can be read and set.
+func (s *Screen) HasBrightness() bool {
+	return s != nil && s.brightnessDeviceExists
 }
 
 func (s *Screen) GetBrightness() (int, error) {

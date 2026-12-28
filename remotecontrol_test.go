@@ -92,11 +92,12 @@ func TestBrightnessGetSet(t *testing.T) {
 	require.NoError(t, r.Register(callee))
 
 	result, err := call(t, caller, remotecontrol.ProcedureScreenBrightnessGet, nil)
-	if err != nil {
-		// Headless / DBus unavailable case
-		require.ErrorContains(t, err, "brightness device not available")
+	if !screen.HasBrightness() {
+		// Without a backlight, brightness isn't served.
+		require.ErrorContains(t, err, "wamp.error.no_such_procedure")
 		return
 	}
+	require.NoError(t, err)
 
 	var initial int
 	require.NoError(t, json.Unmarshal(result, &initial))

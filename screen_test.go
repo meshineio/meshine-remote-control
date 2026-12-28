@@ -80,6 +80,27 @@ func TestNewBrightnessNoDevice(t *testing.T) {
 	require.EqualError(t, err, "brightness device not available")
 }
 
+func TestNewBrightnessZeroMax(t *testing.T) {
+	old := remotecontrol.BacklightBasePath
+	defer func() { remotecontrol.BacklightBasePath = old }()
+
+	remotecontrol.BacklightBasePath = t.TempDir()
+	dev := filepath.Join(remotecontrol.BacklightBasePath, "broken_backlight")
+	require.NoError(t, os.MkdirAll(dev, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dev, "max_brightness"), []byte("0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dev, "brightness"), []byte("0\n"), 0o600))
+
+	conn, err := dbus.ConnectSystemBus()
+	require.NoError(t, err)
+	sessionConn, err := dbus.ConnectSessionBus()
+	require.NoError(t, err)
+	b := remotecontrol.NewScreen(sessionConn, conn)
+
+	require.False(t, b.HasBrightness())
+	_, err = b.GetBrightness()
+	require.EqualError(t, err, "brightness device not available")
+}
+
 func TestGetBrightness(t *testing.T) {
 	mockBacklightDir(t)
 
