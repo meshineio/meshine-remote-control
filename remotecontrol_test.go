@@ -107,15 +107,17 @@ func TestBrightnessGetSet(t *testing.T) {
 	_, err = call(t, caller, remotecontrol.ProcedureScreenBrightnessSet, nil)
 	require.ErrorContains(t, err, "wamp.error.invalid_argument")
 
-	_, err = call(t, caller, remotecontrol.ProcedureScreenBrightnessSet, 70)
+	result, err = call(t, caller, remotecontrol.ProcedureScreenBrightnessSet, 69.6)
 	require.NoError(t, err)
+	var set int
+	require.NoError(t, json.Unmarshal(result, &set))
+	require.InDelta(t, 70, set, 15) // screens with few steps land near it
 
 	result, err = call(t, caller, remotecontrol.ProcedureScreenBrightnessGet, nil)
 	require.NoError(t, err)
 	var updated int
 	require.NoError(t, json.Unmarshal(result, &updated))
-	require.GreaterOrEqual(t, updated, 0)
-	require.LessOrEqual(t, updated, 100)
+	require.Equal(t, set, updated, "what set returns is what get reads back")
 }
 
 func TestServerRegistersOnlyPrinter(t *testing.T) {

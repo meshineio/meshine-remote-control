@@ -73,7 +73,7 @@ func TestNewBrightnessNoDevice(t *testing.T) {
 	require.NoError(t, err)
 	b := remotecontrol.NewScreen(sessionConn, conn)
 
-	err = b.SetBrightness(70)
+	_, err = b.SetBrightness(70)
 	require.EqualError(t, err, "brightness device not available")
 
 	_, err = b.GetBrightness()
@@ -99,6 +99,28 @@ func TestNewBrightnessZeroMax(t *testing.T) {
 	require.False(t, b.HasBrightness())
 	_, err = b.GetBrightness()
 	require.EqualError(t, err, "brightness device not available")
+}
+
+func TestGetBrightnessRounds(t *testing.T) {
+	old := remotecontrol.BacklightBasePath
+	defer func() { remotecontrol.BacklightBasePath = old }()
+
+	remotecontrol.BacklightBasePath = t.TempDir()
+	dev := filepath.Join(remotecontrol.BacklightBasePath, "intel_backlight")
+	require.NoError(t, os.MkdirAll(dev, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dev, "max_brightness"), []byte("937"), 0o600))
+	// What setting 70% writes: 70*937/100 = 655.9, rounded to 656; truncated it was 655.
+	require.NoError(t, os.WriteFile(filepath.Join(dev, "brightness"), []byte("655"), 0o600))
+
+	conn, err := dbus.ConnectSystemBus()
+	require.NoError(t, err)
+	sessionConn, err := dbus.ConnectSessionBus()
+	require.NoError(t, err)
+	b := remotecontrol.NewScreen(sessionConn, conn)
+
+	brightness, err := b.GetBrightness()
+	require.NoError(t, err)
+	require.Equal(t, 70, brightness)
 }
 
 func TestGetBrightness(t *testing.T) {

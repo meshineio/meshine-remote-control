@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -265,12 +266,15 @@ func (r *RemoteControl) brightnessGet(_ context.Context, _ []byte) (any, error) 
 	return r.screen.GetBrightness()
 }
 
+// brightnessSet sets the brightness to a percentage, which may be a decimal such as Flutter's
+// 50.0, and returns the percentage the screen got, so a slider shows what the screen can do.
 func (r *RemoteControl) brightnessSet(_ context.Context, req []byte) (any, error) {
-	var brightness int
+	var brightness float64
 	if err := decodeRequest(req, &brightness); err != nil {
 		return nil, err
 	}
-	return nil, r.screen.SetBrightness(brightness)
+	percent := int(math.Round(min(max(brightness, 1), 100)))
+	return r.screen.SetBrightness(percent)
 }
 
 func (r *RemoteControl) screenLock(_ context.Context, _ []byte) (any, error) {
