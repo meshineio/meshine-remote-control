@@ -12,6 +12,8 @@ but with separate keys: a client exchanges keys with it before calling the proce
 those keys, not deskconnd's.
 
 On a desktop (`DISPLAY` or `WAYLAND_DISPLAY` set) everything is served; on a headless server only printing is.
+Brightness is served only where the screen has a backlight (`/sys/class/backlight`), such as a laptop's, as
+its own app, `brightness`, which is off until an owner or admin enables it.
 
 ## Procedures
 

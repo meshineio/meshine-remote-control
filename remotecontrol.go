@@ -102,12 +102,10 @@ func (r *RemoteControl) apps() []*app {
 	if r.desktop {
 		apps = append(apps,
 			&app{ID: "screen", Name: "Screen", procedures: map[string]appkit.Handler{
-				ProcedureScreenBrightnessGet: r.brightnessGet,
-				ProcedureScreenBrightnessSet: r.brightnessSet,
-				ProcedureScreenLock:          r.screenLock,
-				ProcedureScreenIsLocked:      r.screenIsLocked,
-				ProcedureWallpaperGet:        r.wallpaperGet,
-				ProcedureWallpaperChecksum:   r.wallpaperChecksum,
+				ProcedureScreenLock:        r.screenLock,
+				ProcedureScreenIsLocked:    r.screenIsLocked,
+				ProcedureWallpaperGet:      r.wallpaperGet,
+				ProcedureWallpaperChecksum: r.wallpaperChecksum,
 			}},
 			// Off until an owner or admin enables it: it shows what's on the screen.
 			&app{ID: "screenshot", Name: "Screenshot", DefaultOff: true, procedures: map[string]appkit.Handler{
@@ -129,6 +127,16 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureAudioIsMuted:    r.audioIsMuted,
 			}},
 		)
+		// Only screens with a backlight, such as laptops', have a brightness to control. Off until an
+		// owner or admin enables it, so it doesn't come on where they had turned the screen app off.
+		if r.screen.HasBrightness() {
+			apps = append(apps, &app{
+				ID: "brightness", Name: "Brightness", DefaultOff: true, procedures: map[string]appkit.Handler{
+					ProcedureScreenBrightnessGet: r.brightnessGet,
+					ProcedureScreenBrightnessSet: r.brightnessSet,
+				},
+			})
+		}
 	}
 	for _, a := range apps {
 		a.KeyExchange = ProcedureKeyExchange
