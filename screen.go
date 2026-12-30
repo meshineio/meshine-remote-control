@@ -149,12 +149,19 @@ func (s *Screen) GetBrightness() (int, error) {
 	}
 
 	current, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-	return (current * 100) / s.maxBrightness, nil
+	return s.percent(current), nil
 }
 
-func (s *Screen) SetBrightness(percent int) error {
+// percent converts a raw brightness to a rounded percentage of the maximum.
+func (s *Screen) percent(raw int) int {
+	return (raw*100 + s.maxBrightness/2) / s.maxBrightness
+}
+
+// SetBrightness sets the brightness to a percentage and returns the percentage the screen got,
+// which GetBrightness reads back. Screens with few steps can't show every percentage.
+func (s *Screen) SetBrightness(percent int) (int, error) {
 	if !s.brightnessDeviceExists {
-		return fmt.Errorf("brightness device not available")
+		return 0, fmt.Errorf("brightness device not available")
 	}
 
 	if percent < 1 {
@@ -164,13 +171,17 @@ func (s *Screen) SetBrightness(percent int) error {
 		percent = 100
 	}
 
-	value := (percent * s.maxBrightness) / 100
+	value := (percent*s.maxBrightness + 50) / 100
 	if value < 0 || value > math.MaxUint32 {
-		return fmt.Errorf("brightness value out of uint32 range: %d", value)
+		return 0, fmt.Errorf("brightness value out of uint32 range: %d", value)
 	}
 
 	obj := s.systemBus.Object("org.freedesktop.login1", "/org/freedesktop/login1/session/auto")
 
-	return obj.Call("org.freedesktop.login1.Session.SetBrightness", 0, "backlight", s.brightnessDeviceName,
+	err := obj.Call("org.freedesktop.login1.Session.SetBrightness", 0, "backlight", s.brightnessDeviceName,
 		uint32(value)).Err
+	if err != nil {
+		return 0, err
+	}
+	return s.percent(value), nil
 }
