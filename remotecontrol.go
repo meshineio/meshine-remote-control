@@ -26,6 +26,7 @@ import (
 const ProcedureKeyExchange = "com.deskconn.remotecontrol.key.exchange"
 
 const (
+	ProcedureDescribe            = "com.deskconn.remotecontrol.runtime.describe"
 	ProcedureVolumeProperty      = "com.deskconn.remotecontrol.audio.volume.property"
 	ProcedureBrightnessProperty  = "com.deskconn.remotecontrol.screen.brightness.property"
 	ProcedureScreenBrightnessGet = "com.deskconn.remotecontrol.screen.brightness.get"
@@ -170,6 +171,10 @@ func (r *RemoteControl) Register(session *xconn.Session) error {
 
 	if err := r.enc.Register(session, ProcedureKeyExchange); err != nil {
 		return err
+	}
+	description := session.Register(ProcedureDescribe, r.enc.Encrypted(r.describe)).Invoke(protocol.InvokeLast)
+	if resp := description.Send(); resp.Err != nil {
+		return resp.Err
 	}
 	if resp := session.Subscribe(appkit.TopicCapabilitiesChanged, r.handleCapabilitiesChanged).Send(); resp.Err != nil {
 		return resp.Err
@@ -411,4 +416,29 @@ func refused(err error) bool {
 	}
 	var audio proto.Error
 	return errors.As(err, &audio) && audio != proto.ErrTimeout && audio != proto.ErrConnectionTerminated
+}
+
+// describe advertises registered controls without reading devices or granting access.
+func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	services := make([]any, 0, 2)
+	add := func(capability, id, property, procedure string) {
+		if _, enabled := r.regs[procedure]; !enabled {
+			return
+		}
+		services = append(services, map[string]any{
+			"capability": capability,
+			"service": map[string]any{
+				"id": id,
+				"properties": map[string]any{property: map[string]any{
+					"type": "integer", "min": 0, "max": 100, "unit": "%", "writable": true,
+				}},
+			},
+			"routes": map[string]string{property: procedure},
+		})
+	}
+	add("audio-volume", "io.meshine.audio/1", "volume", ProcedureVolumeProperty)
+	add("brightness", "io.meshine.display/1", "brightness", ProcedureBrightnessProperty)
+	return services, nil
 }

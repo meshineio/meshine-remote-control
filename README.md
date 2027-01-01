@@ -80,3 +80,12 @@ A runtime host keeps the epoch outside YAML. On an epoch change, disconnect
 the binding before observing the new state. For a same-epoch conflict,
 observe the returned state and fail the pending write. Never replay an edit
 automatically. After an uncertain write outcome, read again before editing.
+
+## Service discovery
+
+After the same key exchange, call `com.deskconn.remotecontrol.runtime.describe`
+with an empty payload. Each entry lists a capability ID, a versioned service
+description and a map from property names to encrypted procedures. Only
+registered property procedures are listed. Discovery reads no device state.
+Clients must still approve the provider and capability for the requesting
+app and recheck permission before each operation.

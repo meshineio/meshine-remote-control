@@ -207,3 +207,24 @@ func TestBrightnessProperty(t *testing.T) {
 	require.EqualValues(t, 1, state.Revision)
 	require.NotEmpty(t, state.Epoch)
 }
+
+func TestDescribeEnabledProperties(t *testing.T) {
+	for _, desktop := range []bool{false, true} {
+		sessions := setupRouterAndConnectSessions(t, 2)
+		r := remotecontrol.New(nil, nil, nil, desktop)
+		require.NoError(t, r.Register(sessions[0]))
+		data, err := call(t, sessions[1], remotecontrol.ProcedureDescribe, nil)
+		require.NoError(t, err)
+		if !desktop {
+			require.JSONEq(t, "[]", string(data))
+			continue
+		}
+		require.JSONEq(t, `[{
+ "capability":"audio-volume",
+ "service":{"id":"io.meshine.audio/1","properties":{
+ "volume":{"type":"integer","min":0,"max":100,"unit":"%","writable":true}
+ }},
+ "routes":{"volume":"com.deskconn.remotecontrol.audio.volume.property"}
+ }]`, string(data))
+	}
+}
