@@ -4,8 +4,12 @@ package provider
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"sync"
 )
+
+// ErrWrite means the device's write failed, unlike a failed read before or after it.
+var ErrWrite = errors.New("failed to write property")
 
 // State identifies a value within one provider lifetime.
 type State struct {
@@ -80,7 +84,7 @@ func (p *Integer) Set(value int) (State, error) {
 
 func (p *Integer) apply(value int) (State, error) {
 	if err := p.write(value); err != nil {
-		return State{}, err
+		return State{}, fmt.Errorf("%w: %w", ErrWrite, err)
 	}
 	return p.observe(true)
 }

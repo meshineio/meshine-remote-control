@@ -41,3 +41,42 @@ Screenshots and printing are off until enabled in `~/.deskconn/config.yml` (`scr
 make build      # bin/remotecontrol-app
 make run
 ```
+
+## Revisioned properties
+
+The desktop exposes two encrypted procedures for integer controls.
+
+| Procedure | App | Range |
+| --- | --- | --- |
+| `com.deskconn.remotecontrol.audio.volume.property` | `audio-volume` | 0–100% |
+| `com.deskconn.remotecontrol.screen.brightness.property` | `brightness` | 0–100% |
+
+Audio Volume is off by default and independent of mute access. Volume is
+the loudest channel on the default output, capped at normal volume. Scaling
+preserves channel ratios when the peak is nonzero. Brightness uses the
+existing backlight policy, which clamps requests below 1% to 1%.
+
+Read with an empty payload. Poll to observe external changes. A reply
+contains the current value, revision and an opaque property lifetime ID.
+
+```json
+{"value":35,"revision":1,"epoch":"example"}
+```
+
+To edit, send the last observed epoch and revision with the desired value.
+
+```json
+{"value":60,"base_revision":1,"epoch":"example"}
+```
+
+The provider refreshes the device before applying an edit. If the epoch
+or revision differs, the reply includes `"conflict":true` and the current
+state. The provider skips the write. Successful writes return the device
+readback and advance the revision even when rounding leaves the value
+unchanged. Other desktop software can still change the device between
+a read and a write. Changes that revert between polls can go undetected.
+
+A runtime host keeps the epoch outside YAML. On an epoch change, disconnect
+the binding before observing the new state. For a same-epoch conflict,
+observe the returned state and fail the pending write. Never replay an edit
+automatically. After an uncertain write outcome, read again before editing.

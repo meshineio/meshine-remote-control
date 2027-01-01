@@ -1,0 +1,107 @@
+package remotecontrol_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/jfreymuth/pulse/proto"
+	"github.com/stretchr/testify/require"
+
+	remotecontrol "github.com/xconnio/remotecontrol-app"
+	"github.com/xconnio/remotecontrol-app/internal/provider"
+)
+
+type mixer struct{ channels proto.ChannelVolumes }
+
+func (*mixer) Close() {}
+
+func (m *mixer) RawRequest(req proto.RequestArgs, reply proto.Reply) error {
+	switch msg := req.(type) {
+	case *proto.GetSinkInfo:
+		info := reply.(*proto.GetSinkInfoReply)
+		info.SinkIndex = 7
+		info.ChannelVolumes = append(proto.ChannelVolumes{}, m.channels...)
+	case *proto.SetSinkVolume:
+		if msg.SinkIndex != 7 {
+			return fmt.Errorf("wrong sink")
+		}
+		m.channels = msg.ChannelVolumes
+	default:
+		return fmt.Errorf("unexpected audio request")
+	}
+	return nil
+}
+
+func TestVolumeProperty(t *testing.T) {
+	sessions := setupRouterAndConnectSessions(t, 2)
+	device := &mixer{proto.ChannelVolumes{32768, 16384}}
+	audio := remotecontrol.AudioForTest(device)
+	r := remotecontrol.New(nil, nil, audio, true)
+	require.NoError(t, r.Register(sessions[0]))
+	request := func(req any) provider.State {
+		data, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, req)
+		require.NoError(t, err)
+		var state provider.State
+		require.NoError(t, json.Unmarshal(data, &state))
+		return state
+	}
+	first := request(nil)
+	require.Equal(t, 50, first.Value)
+	edit := map[string]any{"epoch": first.Epoch, "base_revision": first.Revision}
+	_, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, edit)
+	require.Error(t, err)
+	edit["value"] = 75
+	next := request(edit)
+	require.Equal(t, 75, next.Value)
+	require.Equal(t, proto.ChannelVolumes{49152, 24576}, device.channels)
+	edit["value"] = 0
+	require.True(t, request(edit).Conflict)
+	edit["base_revision"] = next.Revision
+	require.Zero(t, request(edit).Value)
+	require.Equal(t, proto.ChannelVolumes{0, 0}, device.channels)
+	require.NoError(t, audio.SetVolume(100))
+	require.Equal(t, proto.ChannelVolumes{65536, 65536}, device.channels)
+	require.Error(t, audio.SetVolume(101))
+}
+
+// refusingMixer answers every volume change with err.
+type refusingMixer struct {
+	mixer
+	err error
+}
+
+func (m *refusingMixer) RawRequest(req proto.RequestArgs, reply proto.Reply) error {
+	if _, ok := req.(*proto.SetSinkVolume); ok {
+		return m.err
+	}
+	return m.mixer.RawRequest(req, reply)
+}
+
+func TestRefusedVolumeChange(t *testing.T) {
+	sessions := setupRouterAndConnectSessions(t, 2)
+	device := &refusingMixer{mixer: mixer{proto.ChannelVolumes{32768}}, err: proto.ErrAccessDenied}
+	r := remotecontrol.New(nil, nil, remotecontrol.AudioForTest(device), true)
+	require.NoError(t, r.Register(sessions[0]))
+	data, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, nil)
+	require.NoError(t, err)
+	var state provider.State
+	require.NoError(t, json.Unmarshal(data, &state))
+
+	edit := map[string]any{"epoch": state.Epoch, "base_revision": state.Revision, "value": 80}
+	data, err = call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, edit)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"rejected":true}`, string(data))
+
+	// Without an answer, the change may have been made.
+	device.err = proto.ErrTimeout
+	_, err = call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, edit)
+	require.Error(t, err)
+}
+
+func TestRefused(t *testing.T) {
+	require.True(t, remotecontrol.Refused(dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}))
+	require.False(t, remotecontrol.Refused(dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}))
+	require.False(t, remotecontrol.Refused(dbus.ErrClosed))
+}

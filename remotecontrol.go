@@ -11,9 +11,12 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/godbus/dbus/v5"
+	"github.com/jfreymuth/pulse/proto"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/xconnio/deskconn/appkit"
+	"github.com/xconnio/remotecontrol-app/internal/provider"
 	"github.com/xconnio/xconn/bindings/go"
 	"github.com/xconnio/xconn/bindings/go/protocol"
 )
@@ -23,6 +26,8 @@ import (
 const ProcedureKeyExchange = "com.deskconn.remotecontrol.key.exchange"
 
 const (
+	ProcedureVolumeProperty      = "com.deskconn.remotecontrol.audio.volume.property"
+	ProcedureBrightnessProperty  = "com.deskconn.remotecontrol.screen.brightness.property"
 	ProcedureScreenBrightnessGet = "com.deskconn.remotecontrol.screen.brightness.get"
 	ProcedureScreenBrightnessSet = "com.deskconn.remotecontrol.screen.brightness.set"
 	ProcedureScreenLock          = "com.deskconn.remotecontrol.screen.lock"
@@ -58,12 +63,13 @@ const (
 // (ProcedureKeyExchange): every procedure takes its request as a single encrypted JSON
 // argument, empty or absent when it has none, and returns a single encrypted JSON result.
 type RemoteControl struct {
-	screen  *Screen
-	mpris   *MPRIS
-	audio   *Audio
-	printer *Printer
-	enc     *appkit.Encryption
-	desktop bool
+	volume, brightness *provider.Integer
+	screen             *Screen
+	mpris              *MPRIS
+	audio              *Audio
+	printer            *Printer
+	enc                *appkit.Encryption
+	desktop            bool
 
 	mu      sync.Mutex
 	session *xconn.Session
@@ -74,6 +80,11 @@ type RemoteControl struct {
 // New returns a RemoteControl; screen, mpris and audio are only used when desktop is set.
 func New(screen *Screen, mpris *MPRIS, audio *Audio, desktop bool) *RemoteControl {
 	return &RemoteControl{
+		volume: provider.NewInteger(0, 100, audio.Volume, audio.SetVolume),
+		brightness: provider.NewInteger(0, 100, screen.GetBrightness, func(value int) error {
+			_, err := screen.SetBrightness(value)
+			return err
+		}),
 		screen:  screen,
 		mpris:   mpris,
 		audio:   audio,
@@ -121,6 +132,9 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureMPRISNext:      r.playerAction(r.mpris.Next, r.mpris.NextPlayer),
 				ProcedureMPRISPrevious:  r.playerAction(r.mpris.Previous, r.mpris.PreviousPlayer),
 			}},
+			&app{ID: "audio-volume", Name: "Audio Volume", DefaultOff: true, procedures: map[string]appkit.Handler{
+				ProcedureVolumeProperty: integerHandler(r.volume),
+			}},
 			&app{ID: "audio", Name: "Audio", procedures: map[string]appkit.Handler{
 				ProcedureAudioMute:       r.audioMute,
 				ProcedureAudioUnmute:     r.audioUnmute,
@@ -133,6 +147,7 @@ func (r *RemoteControl) apps() []*app {
 		if r.screen.HasBrightness() {
 			apps = append(apps, &app{
 				ID: "brightness", Name: "Brightness", DefaultOff: true, procedures: map[string]appkit.Handler{
+					ProcedureBrightnessProperty:  integerHandler(r.brightness),
 					ProcedureScreenBrightnessGet: r.brightnessGet,
 					ProcedureScreenBrightnessSet: r.brightnessSet,
 				},
@@ -274,7 +289,8 @@ func (r *RemoteControl) brightnessSet(_ context.Context, req []byte) (any, error
 		return nil, err
 	}
 	percent := int(math.Round(min(max(brightness, 1), 100)))
-	return r.screen.SetBrightness(percent)
+	state, err := r.brightness.Set(percent)
+	return state.Value, err
 }
 
 func (r *RemoteControl) screenLock(_ context.Context, _ []byte) (any, error) {
@@ -354,4 +370,45 @@ func (r *RemoteControl) screenshot(_ context.Context, _ []byte) (any, error) {
 func (r *RemoteControl) screenshotPermission(_ context.Context, _ []byte) (any, error) {
 	_, err := CaptureScreenshot(r.screen.sessionBus)
 	return nil, err
+}
+
+func integerHandler(property *provider.Integer) appkit.Handler {
+	return func(_ context.Context, req []byte) (any, error) {
+		if len(req) == 0 {
+			return property.Read()
+		}
+		var edit struct {
+			Epoch string `json:"epoch"`
+			Base  uint64 `json:"base_revision"`
+			Value *int   `json:"value"`
+		}
+		if err := decodeRequest(req, &edit); err != nil {
+			return nil, err
+		}
+		if edit.Epoch == "" || edit.Base == 0 || edit.Value == nil {
+			return nil, invalidArgument(errors.New("incomplete property edit"))
+		}
+		state, err := property.Write(edit.Epoch, edit.Base, *edit.Value)
+		if errors.Is(err, provider.ErrWrite) && refused(err) {
+			log.WithError(err).Warn("property change refused")
+			return map[string]bool{"rejected": true}, nil
+		}
+		return state, err
+	}
+}
+
+// refused reports whether the device answered that it didn't make a change. Without an
+// answer, the change may still have been made.
+func refused(err error) bool {
+	var bus dbus.Error
+	if errors.As(err, &bus) {
+		return !slices.Contains([]string{
+			"org.freedesktop.DBus.Error.NoReply",
+			"org.freedesktop.DBus.Error.Timeout",
+			"org.freedesktop.DBus.Error.TimedOut",
+			"org.freedesktop.DBus.Error.Disconnected",
+		}, bus.Name)
+	}
+	var audio proto.Error
+	return errors.As(err, &audio) && audio != proto.ErrTimeout && audio != proto.ErrConnectionTerminated
 }

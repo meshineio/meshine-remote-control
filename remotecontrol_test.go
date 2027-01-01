@@ -42,6 +42,9 @@ func setupRouterAndConnectSessions(t *testing.T, n int) []*xconn.Session {
 			require.NoError(t, json.Unmarshal(payload, &apps))
 			for _, app := range apps {
 				require.Equal(t, remotecontrol.ProcedureKeyExchange, app["key_exchange"])
+				if app["id"] == "audio-volume" {
+					require.Equal(t, true, app["default_off"])
+				}
 				app["enabled"] = true
 			}
 			return xconn.NewResult()
@@ -180,4 +183,27 @@ func TestFollowsEnabledApps(t *testing.T) {
 		err := listPrinters()
 		return err == nil || !strings.Contains(err.Error(), "no_such_procedure")
 	}, time.Second, 10*time.Millisecond)
+}
+
+func TestBrightnessProperty(t *testing.T) {
+	mockBacklightDir(t)
+	system, err := dbus.ConnectSystemBus()
+	require.NoError(t, err)
+	session, err := dbus.ConnectSessionBus()
+	require.NoError(t, err)
+	screen := remotecontrol.NewScreen(session, system)
+	sessions := setupRouterAndConnectSessions(t, 2)
+	r := remotecontrol.New(screen, nil, nil, true)
+	require.NoError(t, r.Register(sessions[0]))
+	data, err := call(t, sessions[1], remotecontrol.ProcedureBrightnessProperty, nil)
+	require.NoError(t, err)
+	var state struct {
+		Value    int
+		Revision uint64
+		Epoch    string
+	}
+	require.NoError(t, json.Unmarshal(data, &state))
+	require.Equal(t, 20, state.Value)
+	require.EqualValues(t, 1, state.Revision)
+	require.NotEmpty(t, state.Epoch)
 }
