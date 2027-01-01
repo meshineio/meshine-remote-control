@@ -51,7 +51,8 @@ The desktop exposes two encrypted procedures for integer controls.
 | `com.deskconn.remotecontrol.audio.volume.property` | `audio-volume` | 0–100% |
 | `com.deskconn.remotecontrol.screen.brightness.property` | `brightness` | 0–100% |
 
-Audio Volume is off by default and independent of mute access. Volume is
+Audio Volume is a separate app, independent of mute access. Like mute, it's
+on unless the owner or an admin turns it off. Volume is
 the loudest channel on the default output, capped at normal volume. Scaling
 preserves channel ratios when the peak is nonzero. Brightness uses the
 existing backlight policy, which clamps requests below 1% to 1%.
@@ -89,3 +90,18 @@ description and a map from property names to encrypted procedures. Only
 registered property procedures are listed. Discovery reads no device state.
 Clients must still approve the provider and capability for the requesting
 app and recheck permission before each operation.
+
+## Install the runtime controls
+
+As an owner or admin, enable Audio Volume or Brightness on the desktop.
+Brightness needs a backlight. Register each desired screen once, replacing
+any previous manifest with the same ID (`runtime-volume` or
+`runtime-brightness`). Restarting Remote Control leaves these files alone.
+
+```sh
+make register-volume MACHINE=my-desktop
+make register-brightness MACHINE=my-desktop
+```
+
+Open the screen in a runtime-enabled client and approve access for that
+session. The screen uses the provider's existing encrypted connection.

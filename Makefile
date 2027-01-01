@@ -25,3 +25,8 @@ build: native-check
 
 run: native-check
 	go run ./cmd/remotecontrol-app
+
+.PHONY: register-volume register-brightness
+register-volume register-brightness:
+	@test -n "$(MACHINE)" || (echo "Set MACHINE to the desktop name"; exit 1)
+	desk app register "$(MACHINE)" "manifests/$(patsubst register-%,%,$@)"
