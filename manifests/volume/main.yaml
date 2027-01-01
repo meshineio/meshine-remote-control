@@ -1,0 +1,10 @@
+id: main
+body:
+  type: column
+  children:
+    - type: text
+      text: "Volume: {{ device.volume }}%"
+    - type: slider
+      model: device.volume
+      min: 0
+      max: 100

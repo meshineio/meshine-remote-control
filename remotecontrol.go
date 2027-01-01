@@ -133,7 +133,7 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureMPRISNext:      r.playerAction(r.mpris.Next, r.mpris.NextPlayer),
 				ProcedureMPRISPrevious:  r.playerAction(r.mpris.Previous, r.mpris.PreviousPlayer),
 			}},
-			&app{ID: "audio-volume", Name: "Audio Volume", DefaultOff: true, procedures: map[string]appkit.Handler{
+			&app{ID: "audio-volume", Name: "Audio Volume", procedures: map[string]appkit.Handler{
 				ProcedureVolumeProperty: integerHandler(r.volume),
 			}},
 			&app{ID: "audio", Name: "Audio", procedures: map[string]appkit.Handler{

@@ -42,9 +42,6 @@ func setupRouterAndConnectSessions(t *testing.T, n int) []*xconn.Session {
 			require.NoError(t, json.Unmarshal(payload, &apps))
 			for _, app := range apps {
 				require.Equal(t, remotecontrol.ProcedureKeyExchange, app["key_exchange"])
-				if app["id"] == "audio-volume" {
-					require.Equal(t, true, app["default_off"])
-				}
 				app["enabled"] = true
 			}
 			return xconn.NewResult()
