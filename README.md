@@ -110,6 +110,7 @@ Its screens can then edit `device.volume` with a slider.
 | `audio` | `io.meshine.mute/1` | `muted` | `mute()`, `unmute()` |
 | `screen` | `io.meshine.lock/1` | | `lock()` |
 | `screen` | `io.meshine.lock-status/1` | `locked` | |
+| `media-player` | `io.meshine.media/1` | See below | `play_pause(id)`, `next(id)`, `previous(id)` |
 
 Lock status is listed only where the desktop can report it. Xfce can't.
 
@@ -121,6 +122,33 @@ if: not sound.muted
 id: mute
 text: Mute
 on: { click: sound.mute() }
+```
+
+The media service follows the player that is playing, or else a paused one. Pass
+`id` to an action to control the player on screen. Its values are:
+
+- `available`, whether there is a player. The others are empty or false without one.
+- `id`, `playing`, `player`, `title`, `artist` and `album`.
+- `has_art` and `art`, the cover as a small embedded image. It appears shortly after the title.
+- `can_play_pause`, `can_next` and `can_previous`.
+
+```yaml
+requires: [media-player]
+uses:
+  media: io.meshine.media/1
+```
+
+```yaml
+type: column
+children:
+  - { type: image, if: media.has_art, src: "{{ media.art }}", alt: "{{ media.album }}" }
+  - { type: text, if: media.available, text: "{{ media.title }}" }
+  - type: button
+    if: media.playing
+    id: pause
+    text: Pause
+    bind: { disabled: not media.can_play_pause }
+    on: { click: media.play_pause(media.id) }
 ```
 
 See the [widget gallery](https://github.com/meshineio/meshine-app-runtime/blob/main/examples/gallery/screens/home.yaml)

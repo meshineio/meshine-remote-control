@@ -23,8 +23,9 @@ import (
 
 // IDs of the apps that are referred to outside their definition.
 const (
-	screenAppID     = "screen"
-	brightnessAppID = "brightness"
+	screenAppID      = "screen"
+	brightnessAppID  = "brightness"
+	mediaPlayerAppID = "media-player"
 )
 
 // ProcedureKeyExchange is this app's own key exchange. Every other procedure here is
@@ -40,6 +41,10 @@ const (
 	ProcedureMuteSnapshot        = "com.deskconn.remotecontrol.audio.mute.snapshot"
 	ProcedureMuteMethod          = "com.deskconn.remotecontrol.audio.mute.method"
 	ProcedureUnmuteMethod        = "com.deskconn.remotecontrol.audio.unmute.method"
+	ProcedureMediaSnapshot       = "com.deskconn.remotecontrol.mpris.media.snapshot"
+	ProcedureMediaPlayPause      = "com.deskconn.remotecontrol.mpris.playpause.method"
+	ProcedureMediaNext           = "com.deskconn.remotecontrol.mpris.next.method"
+	ProcedureMediaPrevious       = "com.deskconn.remotecontrol.mpris.previous.method"
 	ProcedureScreenBrightnessGet = "com.deskconn.remotecontrol.screen.brightness.get"
 	ProcedureScreenBrightnessSet = "com.deskconn.remotecontrol.screen.brightness.set"
 	ProcedureScreenLock          = "com.deskconn.remotecontrol.screen.lock"
@@ -137,13 +142,19 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureScreenshot:           r.screenshot,
 				ProcedureScreenshotPermission: r.screenshotPermission,
 			}},
-			&app{ID: "media-player", Name: "Media Player", procedures: map[string]appkit.Handler{
+			&app{ID: mediaPlayerAppID, Name: "Media Player", procedures: map[string]appkit.Handler{
 				ProcedureMPRISPlayers:   r.listPlayers,
 				ProcedureMPRISPlayPause: r.playerAction(r.mpris.PlayPause, r.mpris.PlayPausePlayer),
 				ProcedureMPRISPlay:      r.playerAction(r.mpris.Play, r.mpris.PlayPlayer),
 				ProcedureMPRISPause:     r.playerAction(r.mpris.Pause, r.mpris.PausePlayer),
 				ProcedureMPRISNext:      r.playerAction(r.mpris.Next, r.mpris.NextPlayer),
 				ProcedureMPRISPrevious:  r.playerAction(r.mpris.Previous, r.mpris.PreviousPlayer),
+				ProcedureMediaSnapshot: func(ctx context.Context, _ []byte) (any, error) {
+					return r.mpris.Media(ctx)
+				},
+				ProcedureMediaPlayPause: r.controlMedia("PlayPause"),
+				ProcedureMediaNext:      r.controlMedia("Next"),
+				ProcedureMediaPrevious:  r.controlMedia("Previous"),
 			}},
 			&app{ID: "audio-volume", Name: "Audio Volume", procedures: map[string]appkit.Handler{
 				ProcedureVolumeProperty: integerHandler(r.volume),
@@ -459,11 +470,39 @@ func methodHandler(run func() error) appkit.Handler {
 	}
 }
 
+// controlMedia runs an action on the player its argument names.
+func (r *RemoteControl) controlMedia(method string) appkit.Handler {
+	return func(ctx context.Context, req []byte) (any, error) {
+		var args []string
+		if err := decodeRequest(req, &args); err != nil {
+			return nil, err
+		}
+		if len(args) != 1 {
+			return nil, invalidArgument(errors.New("expected one argument"))
+		}
+		return nil, r.mpris.control(ctx, args[0], method)
+	}
+}
+
+// property is the type of a service's value.
+type property struct {
+	Type     string `json:"type"`
+	Min      *int   `json:"min,omitempty"`
+	Max      *int   `json:"max,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+	Writable bool   `json:"writable,omitempty"`
+}
+
+// method lists the types of an action's arguments.
+type method struct {
+	Args []string `json:"args,omitempty"`
+}
+
 // description is a service as an app's screens see it.
 type description struct {
 	ID         string              `json:"id"`
-	Properties map[string]any      `json:"properties,omitempty"`
-	Methods    map[string]struct{} `json:"methods,omitempty"`
+	Properties map[string]property `json:"properties,omitempty"`
+	Methods    map[string]method   `json:"methods,omitempty"`
 }
 
 // service is one entry of the catalog the app runtime reads.
@@ -477,14 +516,23 @@ type service struct {
 
 // describe advertises registered controls without reading devices or granting access.
 func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
-	percent := func(name string) map[string]any {
-		return map[string]any{name: map[string]any{
-			"type": "integer", "min": 0, "max": 100, "unit": "%", "writable": true,
-		}}
+	percent := func(name string) map[string]property {
+		lowest, highest := 0, 100
+		return map[string]property{
+			name: {Type: "integer", Min: &lowest, Max: &highest, Unit: "%", Writable: true},
+		}
 	}
-	flag := func(name string) map[string]any {
-		return map[string]any{name: map[string]any{"type": "boolean"}}
+	flag := func(name string) map[string]property {
+		return map[string]property{name: {Type: "boolean"}}
 	}
+	media := map[string]property{}
+	for _, name := range []string{"available", "playing", "has_art", "can_play_pause", "can_next", "can_previous"} {
+		media[name] = property{Type: "boolean"}
+	}
+	for _, name := range []string{"id", "player", "title", "artist", "album", "art"} {
+		media[name] = property{Type: "string"}
+	}
+	byID := method{Args: []string{"string"}}
 	catalog := []struct {
 		procedure string
 		service   service
@@ -498,20 +546,31 @@ func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
 			Capability: "audio",
 			Description: description{
 				ID: "io.meshine.mute/1", Properties: flag("muted"),
-				Methods: map[string]struct{}{"mute": {}, "unmute": {}},
+				Methods: map[string]method{"mute": {}, "unmute": {}},
 			},
 			Snapshot: ProcedureMuteSnapshot,
 			Methods:  map[string]string{"mute": ProcedureMuteMethod, "unmute": ProcedureUnmuteMethod},
 		}},
 		{ProcedureLockMethod, service{
 			Capability:  screenAppID,
-			Description: description{ID: "io.meshine.lock/1", Methods: map[string]struct{}{"lock": {}}},
+			Description: description{ID: "io.meshine.lock/1", Methods: map[string]method{"lock": {}}},
 			Methods:     map[string]string{"lock": ProcedureLockMethod},
 		}},
 		{ProcedureLockSnapshot, service{
 			Capability:  screenAppID,
 			Description: description{ID: "io.meshine.lock-status/1", Properties: flag("locked")},
 			Snapshot:    ProcedureLockSnapshot,
+		}},
+		{ProcedureMediaSnapshot, service{
+			Capability: mediaPlayerAppID,
+			Description: description{
+				ID: "io.meshine.media/1", Properties: media,
+				Methods: map[string]method{"play_pause": byID, "next": byID, "previous": byID},
+			},
+			Snapshot: ProcedureMediaSnapshot,
+			Methods: map[string]string{
+				"play_pause": ProcedureMediaPlayPause, "next": ProcedureMediaNext, "previous": ProcedureMediaPrevious,
+			},
 		}},
 		{ProcedureBrightnessProperty, service{
 			Capability:  brightnessAppID,

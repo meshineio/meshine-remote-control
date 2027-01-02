@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -15,7 +16,12 @@ import (
 
 const (
 	mprisPath   = "/org/mpris/MediaPlayer2"
-	playerIface = "org.mpris.MediaPlayer2.Player"
+	mprisIface  = "org.mpris.MediaPlayer2"
+	mprisPrefix = mprisIface + "."
+	playerIface = mprisIface + ".Player"
+
+	propertiesGet    = "org.freedesktop.DBus.Properties.Get"
+	propertiesGetAll = "org.freedesktop.DBus.Properties.GetAll"
 
 	maxArtBytes     = 10 << 20 // 10MiB
 	artFetchTimeout = 5 * time.Second
@@ -38,6 +44,12 @@ type PlayerInfo struct {
 
 type MPRIS struct {
 	conn *dbus.Conn
+
+	mu   sync.Mutex
+	last string // bus name of the player Media last returned
+	// The last cover art, what it was loaded from and when to try again without it.
+	artKey, artData string
+	artRetry        time.Time
 }
 
 func NewMPRIS(conn *dbus.Conn) *MPRIS {
@@ -54,7 +66,7 @@ func (m *MPRIS) mprisPlayers() ([]string, error) {
 
 	var players []string
 	for _, n := range names {
-		if strings.HasPrefix(n, "org.mpris.MediaPlayer2.") {
+		if strings.HasPrefix(n, mprisPrefix) {
 			players = append(players, n)
 		}
 	}
@@ -66,7 +78,7 @@ func (m *MPRIS) playerIdentity(bus string) (string, error) {
 	obj := m.conn.Object(bus, mprisPath)
 
 	var v dbus.Variant
-	err := obj.Call("org.freedesktop.DBus.Properties.Get", 0, "org.mpris.MediaPlayer2", "Identity").Store(&v)
+	err := obj.Call(propertiesGet, 0, mprisIface, "Identity").Store(&v)
 	if err != nil {
 		return "", err
 	}
@@ -78,7 +90,7 @@ func (m *MPRIS) playerProperties(bus string) (map[string]dbus.Variant, error) {
 	obj := m.conn.Object(bus, mprisPath)
 
 	var props map[string]dbus.Variant
-	err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, playerIface).Store(&props)
+	err := obj.Call(propertiesGetAll, 0, playerIface).Store(&props)
 	return props, err
 }
 
@@ -139,6 +151,12 @@ func fetchArt(artURL string) (mimeType string, data []byte, err error) {
 	switch u.Scheme {
 	case "file", "":
 		path := fileURIToPath(artURL)
+		// Reading a device or pipe could block or never end.
+		if info, err := os.Stat(path); err != nil {
+			return "", nil, err
+		} else if !info.Mode().IsRegular() || info.Size() > maxArtBytes {
+			return "", nil, fmt.Errorf("%s is not a cover", path)
+		}
 		data, err = os.ReadFile(path)
 		if err != nil {
 			return "", nil, err
