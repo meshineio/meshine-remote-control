@@ -105,3 +105,44 @@ func TestRefused(t *testing.T) {
 	require.False(t, remotecontrol.Refused(dbus.Error{Name: "org.freedesktop.DBus.Error.NoReply"}))
 	require.False(t, remotecontrol.Refused(dbus.ErrClosed))
 }
+
+// mutingMixer also keeps whether the output is muted.
+type mutingMixer struct {
+	mixer
+	muted bool
+}
+
+func (m *mutingMixer) RawRequest(req proto.RequestArgs, reply proto.Reply) error {
+	if msg, ok := req.(*proto.SetSinkMute); ok {
+		m.muted = msg.Mute
+		return nil
+	}
+	if err := m.mixer.RawRequest(req, reply); err != nil {
+		return err
+	}
+	if info, ok := reply.(*proto.GetSinkInfoReply); ok {
+		info.Mute = m.muted
+	}
+	return nil
+}
+
+func TestMuteService(t *testing.T) {
+	sessions := setupRouterAndConnectSessions(t, 2)
+	device := &mutingMixer{mixer: mixer{proto.ChannelVolumes{32768}}}
+	r := remotecontrol.New(nil, nil, remotecontrol.AudioForTest(device), true)
+	require.NoError(t, r.Register(sessions[0]))
+	for _, step := range []struct {
+		method string
+		muted  bool
+	}{
+		{remotecontrol.ProcedureMuteMethod, true},
+		{remotecontrol.ProcedureMuteMethod, true},
+		{remotecontrol.ProcedureUnmuteMethod, false},
+	} {
+		_, err := call(t, sessions[1], step.method, []any{})
+		require.NoError(t, err)
+		data, err := call(t, sessions[1], remotecontrol.ProcedureMuteSnapshot, nil)
+		require.NoError(t, err)
+		require.JSONEq(t, fmt.Sprintf(`{"muted":%t}`, step.muted), string(data))
+	}
+}
