@@ -224,8 +224,9 @@ func TestDescribeEnabledProperties(t *testing.T) {
  "routes":{"volume":"com.deskconn.remotecontrol.audio.volume.property"}
  },{
  "capability":"audio",
- "service":{"id":"io.meshine.mute/1","properties":{"muted":{"type":"boolean"}},"methods":{"mute":{},"unmute":{}}},
- "snapshot":"com.deskconn.remotecontrol.audio.mute.snapshot",
+ "service":{"id":"io.meshine.mute/1","properties":{"muted":{"type":"boolean","writable":true}},
+  "methods":{"mute":{},"unmute":{}}},
+ "routes":{"muted":"com.deskconn.remotecontrol.audio.mute.property"},
  "methods":{
  "mute":"com.deskconn.remotecontrol.audio.mute.method",
  "unmute":"com.deskconn.remotecontrol.audio.unmute.method"

@@ -101,13 +101,13 @@ uses:
   device: io.meshine.audio/1
 ```
 
-Its screens can then edit `device.volume` with a slider.
+Its screens can then edit `device.volume` with a slider. A switch edits `muted`.
 
 | Requires | Uses | Values | Actions |
 | --- | --- | --- | --- |
 | `audio-volume` | `io.meshine.audio/1` | `volume`, writable | |
 | `brightness` | `io.meshine.display/1` | `brightness`, writable | |
-| `audio` | `io.meshine.mute/1` | `muted` | `mute()`, `unmute()` |
+| `audio` | `io.meshine.mute/1` | `muted`, writable | `mute()`, `unmute()` |
 | `screen` | `io.meshine.lock/1` | | `lock()` |
 | `screen` | `io.meshine.lock-status/1` | `locked` | |
 | `media-player` | `io.meshine.media/1` | See below | `play_pause(id)`, `next(id)`, `previous(id)` |
