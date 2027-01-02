@@ -133,6 +133,11 @@ func (s *Screen) IsLocked() (bool, error) {
 	return active, err
 }
 
+// ReportsLocked reports whether the desktop can tell that the screen is locked.
+func (s *Screen) ReportsLocked() bool {
+	return s != nil && s.lockInitialized && s.lockProvider != nil && s.lockProvider.active != ""
+}
+
 // HasBrightness reports whether the screen's brightness can be read and set.
 func (s *Screen) HasBrightness() bool {
 	return s != nil && s.brightnessDeviceExists

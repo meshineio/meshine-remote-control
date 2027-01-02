@@ -21,6 +21,12 @@ import (
 	"github.com/xconnio/xconn/bindings/go/protocol"
 )
 
+// IDs of the apps that are referred to outside their definition.
+const (
+	screenAppID     = "screen"
+	brightnessAppID = "brightness"
+)
+
 // ProcedureKeyExchange is this app's own key exchange. Every other procedure here is
 // end-to-end encrypted with the keys it derives.
 const ProcedureKeyExchange = "com.deskconn.remotecontrol.key.exchange"
@@ -29,6 +35,11 @@ const (
 	ProcedureDescribe            = "com.deskconn.remotecontrol.runtime.describe"
 	ProcedureVolumeProperty      = "com.deskconn.remotecontrol.audio.volume.property"
 	ProcedureBrightnessProperty  = "com.deskconn.remotecontrol.screen.brightness.property"
+	ProcedureLockSnapshot        = "com.deskconn.remotecontrol.screen.lock.snapshot"
+	ProcedureLockMethod          = "com.deskconn.remotecontrol.screen.lock.method"
+	ProcedureMuteSnapshot        = "com.deskconn.remotecontrol.audio.mute.snapshot"
+	ProcedureMuteMethod          = "com.deskconn.remotecontrol.audio.mute.method"
+	ProcedureUnmuteMethod        = "com.deskconn.remotecontrol.audio.unmute.method"
 	ProcedureScreenBrightnessGet = "com.deskconn.remotecontrol.screen.brightness.get"
 	ProcedureScreenBrightnessSet = "com.deskconn.remotecontrol.screen.brightness.set"
 	ProcedureScreenLock          = "com.deskconn.remotecontrol.screen.lock"
@@ -114,9 +125,10 @@ func (r *RemoteControl) apps() []*app {
 	// PulseAudio (audio), neither of which is available on a headless server.
 	if r.desktop {
 		apps = append(apps,
-			&app{ID: "screen", Name: "Screen", procedures: map[string]appkit.Handler{
+			&app{ID: screenAppID, Name: "Screen", procedures: map[string]appkit.Handler{
 				ProcedureScreenLock:        r.screenLock,
 				ProcedureScreenIsLocked:    r.screenIsLocked,
+				ProcedureLockMethod:        methodHandler(r.screen.Lock),
 				ProcedureWallpaperGet:      r.wallpaperGet,
 				ProcedureWallpaperChecksum: r.wallpaperChecksum,
 			}},
@@ -141,13 +153,24 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureAudioUnmute:     r.audioUnmute,
 				ProcedureAudioToggleMute: r.audioToggleMute,
 				ProcedureAudioIsMuted:    r.audioIsMuted,
+				ProcedureMuteSnapshot:    snapshotHandler("muted", r.audio.IsMuted),
+				ProcedureMuteMethod:      methodHandler(r.audio.Mute),
+				ProcedureUnmuteMethod:    methodHandler(r.audio.Unmute),
 			}},
 		)
+		// Some desktops, such as Xfce, can lock the screen but not tell whether it is locked.
+		if r.screen.ReportsLocked() {
+			for _, a := range apps {
+				if a.ID == screenAppID {
+					a.procedures[ProcedureLockSnapshot] = snapshotHandler("locked", r.screen.IsLocked)
+				}
+			}
+		}
 		// Only screens with a backlight, such as laptops', have a brightness to control. Off until an
 		// owner or admin enables it, so it doesn't come on where they had turned the screen app off.
 		if r.screen.HasBrightness() {
 			apps = append(apps, &app{
-				ID: "brightness", Name: "Brightness", DefaultOff: true, procedures: map[string]appkit.Handler{
+				ID: brightnessAppID, Name: "Brightness", DefaultOff: true, procedures: map[string]appkit.Handler{
 					ProcedureBrightnessProperty:  integerHandler(r.brightness),
 					ProcedureScreenBrightnessGet: r.brightnessGet,
 					ProcedureScreenBrightnessSet: r.brightnessSet,
@@ -418,27 +441,91 @@ func refused(err error) bool {
 	return errors.As(err, &audio) && audio != proto.ErrTimeout && audio != proto.ErrConnectionTerminated
 }
 
+// snapshotHandler returns a service's only property in one object, as the app runtime polls it.
+func snapshotHandler(property string, read func() (bool, error)) appkit.Handler {
+	return func(_ context.Context, _ []byte) (any, error) {
+		value, err := read()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{property: value}, nil
+	}
+}
+
+// methodHandler runs an action that takes no arguments.
+func methodHandler(run func() error) appkit.Handler {
+	return func(_ context.Context, _ []byte) (any, error) {
+		return nil, run()
+	}
+}
+
+// description is a service as an app's screens see it.
+type description struct {
+	ID         string              `json:"id"`
+	Properties map[string]any      `json:"properties,omitempty"`
+	Methods    map[string]struct{} `json:"methods,omitempty"`
+}
+
+// service is one entry of the catalog the app runtime reads.
+type service struct {
+	Capability  string            `json:"capability"`
+	Description description       `json:"service"`
+	Routes      map[string]string `json:"routes,omitempty"`
+	Snapshot    string            `json:"snapshot,omitempty"`
+	Methods     map[string]string `json:"methods,omitempty"`
+}
+
 // describe advertises registered controls without reading devices or granting access.
 func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
+	percent := func(name string) map[string]any {
+		return map[string]any{name: map[string]any{
+			"type": "integer", "min": 0, "max": 100, "unit": "%", "writable": true,
+		}}
+	}
+	flag := func(name string) map[string]any {
+		return map[string]any{name: map[string]any{"type": "boolean"}}
+	}
+	catalog := []struct {
+		procedure string
+		service   service
+	}{
+		{ProcedureVolumeProperty, service{
+			Capability:  "audio-volume",
+			Description: description{ID: "io.meshine.audio/1", Properties: percent("volume")},
+			Routes:      map[string]string{"volume": ProcedureVolumeProperty},
+		}},
+		{ProcedureMuteSnapshot, service{
+			Capability: "audio",
+			Description: description{
+				ID: "io.meshine.mute/1", Properties: flag("muted"),
+				Methods: map[string]struct{}{"mute": {}, "unmute": {}},
+			},
+			Snapshot: ProcedureMuteSnapshot,
+			Methods:  map[string]string{"mute": ProcedureMuteMethod, "unmute": ProcedureUnmuteMethod},
+		}},
+		{ProcedureLockMethod, service{
+			Capability:  screenAppID,
+			Description: description{ID: "io.meshine.lock/1", Methods: map[string]struct{}{"lock": {}}},
+			Methods:     map[string]string{"lock": ProcedureLockMethod},
+		}},
+		{ProcedureLockSnapshot, service{
+			Capability:  screenAppID,
+			Description: description{ID: "io.meshine.lock-status/1", Properties: flag("locked")},
+			Snapshot:    ProcedureLockSnapshot,
+		}},
+		{ProcedureBrightnessProperty, service{
+			Capability:  brightnessAppID,
+			Description: description{ID: "io.meshine.display/1", Properties: percent("brightness")},
+			Routes:      map[string]string{"brightness": ProcedureBrightnessProperty},
+		}},
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	services := make([]any, 0, 2)
-	add := func(capability, id, property, procedure string) {
-		if _, enabled := r.regs[procedure]; !enabled {
-			return
+	services := make([]service, 0, len(catalog))
+	for _, entry := range catalog {
+		if _, enabled := r.regs[entry.procedure]; enabled {
+			services = append(services, entry.service)
 		}
-		services = append(services, map[string]any{
-			"capability": capability,
-			"service": map[string]any{
-				"id": id,
-				"properties": map[string]any{property: map[string]any{
-					"type": "integer", "min": 0, "max": 100, "unit": "%", "writable": true,
-				}},
-			},
-			"routes": map[string]string{property: procedure},
-		})
 	}
-	add("audio-volume", "io.meshine.audio/1", "volume", ProcedureVolumeProperty)
-	add("brightness", "io.meshine.display/1", "brightness", ProcedureBrightnessProperty)
 	return services, nil
 }

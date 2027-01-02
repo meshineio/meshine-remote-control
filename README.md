@@ -86,8 +86,8 @@ automatically. After an uncertain write outcome, read again before editing.
 
 After the same key exchange, call `com.deskconn.remotecontrol.runtime.describe`
 with an empty payload. Each entry lists a capability ID, a versioned service
-description and a map from property names to encrypted procedures. Only
-registered property procedures are listed. Discovery reads no device state.
+description and the encrypted procedures that read, change or run its members.
+Only services of enabled apps are listed. Discovery reads no device state.
 Clients must still approve the provider and capability for the requesting
 app and recheck permission before each operation.
 
@@ -101,7 +101,27 @@ uses:
   device: io.meshine.audio/1
 ```
 
-Its screens can then edit `device.volume` with a slider. For brightness,
-require `brightness`, use `io.meshine.display/1` and edit `device.brightness`.
+Its screens can then edit `device.volume` with a slider.
+
+| Requires | Uses | Values | Actions |
+| --- | --- | --- | --- |
+| `audio-volume` | `io.meshine.audio/1` | `volume`, writable | |
+| `brightness` | `io.meshine.display/1` | `brightness`, writable | |
+| `audio` | `io.meshine.mute/1` | `muted` | `mute()`, `unmute()` |
+| `screen` | `io.meshine.lock/1` | | `lock()` |
+| `screen` | `io.meshine.lock-status/1` | `locked` | |
+
+Lock status is listed only where the desktop can report it. Xfce can't.
+
+A button runs an action. This one uses `io.meshine.mute/1` as `sound`.
+
+```yaml
+type: button
+if: not sound.muted
+id: mute
+text: Mute
+on: { click: sound.mute() }
+```
+
 See the [widget gallery](https://github.com/meshineio/meshine-app-runtime/blob/main/examples/gallery/screens/home.yaml)
 for the widgets a screen can show.
