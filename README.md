@@ -91,17 +91,17 @@ registered property procedures are listed. Discovery reads no device state.
 Clients must still approve the provider and capability for the requesting
 app and recheck permission before each operation.
 
-## Install the runtime controls
+## Use the services in an app
 
-As an owner or admin, enable Audio Volume or Brightness on the desktop.
-Brightness needs a backlight. Register each desired screen once, replacing
-any previous manifest with the same ID (`runtime-volume` or
-`runtime-brightness`). Restarting Remote Control leaves these files alone.
+An app requires the capability and names the service it uses.
 
-```sh
-make register-volume MACHINE=my-desktop
-make register-brightness MACHINE=my-desktop
+```yaml
+requires: [audio-volume]
+uses:
+  device: io.meshine.audio/1
 ```
 
-Open the screen in a runtime-enabled client and approve access for that
-session. The screen uses the provider's existing encrypted connection.
+Its screens can then edit `device.volume` with a slider. For brightness,
+require `brightness`, use `io.meshine.display/1` and edit `device.brightness`.
+See the [widget gallery](https://github.com/meshineio/meshine-app-runtime/blob/main/examples/gallery/screens/home.yaml)
+for the widgets a screen can show.
