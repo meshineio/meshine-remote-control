@@ -42,34 +42,13 @@ func (a *Audio) defaultSinkInfo() (*proto.GetSinkInfoReply, error) {
 	return &reply, nil
 }
 
-func (a *Audio) setMute(mute bool) error {
+// SetMute mutes or unmutes the default output.
+func (a *Audio) SetMute(mute bool) error {
 	sink, err := a.defaultSinkInfo()
 	if err != nil {
 		return err
 	}
 	return a.client.RawRequest(&proto.SetSinkMute{SinkIndex: sink.SinkIndex, Mute: mute}, nil)
-}
-
-func (a *Audio) Mute() error {
-	return a.setMute(true)
-}
-
-func (a *Audio) Unmute() error {
-	return a.setMute(false)
-}
-
-func (a *Audio) ToggleMute() (bool, error) {
-	sink, err := a.defaultSinkInfo()
-	if err != nil {
-		return false, err
-	}
-
-	muted := !sink.Mute
-	if err := a.client.RawRequest(&proto.SetSinkMute{SinkIndex: sink.SinkIndex, Mute: muted}, nil); err != nil {
-		return false, err
-	}
-
-	return muted, nil
 }
 
 func (a *Audio) IsMuted() (bool, error) {

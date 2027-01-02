@@ -38,7 +38,7 @@ const (
 	ProcedureBrightnessProperty  = "com.deskconn.remotecontrol.screen.brightness.property"
 	ProcedureLockSnapshot        = "com.deskconn.remotecontrol.screen.lock.snapshot"
 	ProcedureLockMethod          = "com.deskconn.remotecontrol.screen.lock.method"
-	ProcedureMuteSnapshot        = "com.deskconn.remotecontrol.audio.mute.snapshot"
+	ProcedureMuteProperty        = "com.deskconn.remotecontrol.audio.mute.property"
 	ProcedureMuteMethod          = "com.deskconn.remotecontrol.audio.mute.method"
 	ProcedureUnmuteMethod        = "com.deskconn.remotecontrol.audio.unmute.method"
 	ProcedureMediaSnapshot       = "com.deskconn.remotecontrol.mpris.media.snapshot"
@@ -80,7 +80,8 @@ const (
 // (ProcedureKeyExchange): every procedure takes its request as a single encrypted JSON
 // argument, empty or absent when it has none, and returns a single encrypted JSON result.
 type RemoteControl struct {
-	volume, brightness *provider.Integer
+	volume, brightness *provider.Property[int]
+	muted              *provider.Property[bool]
 	screen             *Screen
 	mpris              *MPRIS
 	audio              *Audio
@@ -98,6 +99,7 @@ type RemoteControl struct {
 func New(screen *Screen, mpris *MPRIS, audio *Audio, desktop bool) *RemoteControl {
 	return &RemoteControl{
 		volume: provider.NewInteger(0, 100, audio.Volume, audio.SetVolume),
+		muted:  provider.NewBoolean(audio.IsMuted, audio.SetMute),
 		brightness: provider.NewInteger(0, 100, screen.GetBrightness, func(value int) error {
 			_, err := screen.SetBrightness(value)
 			return err
@@ -157,16 +159,16 @@ func (r *RemoteControl) apps() []*app {
 				ProcedureMediaPrevious:  r.controlMedia("Previous"),
 			}},
 			&app{ID: "audio-volume", Name: "Audio Volume", procedures: map[string]appkit.Handler{
-				ProcedureVolumeProperty: integerHandler(r.volume),
+				ProcedureVolumeProperty: propertyHandler(r.volume),
 			}},
 			&app{ID: "audio", Name: "Audio", procedures: map[string]appkit.Handler{
 				ProcedureAudioMute:       r.audioMute,
 				ProcedureAudioUnmute:     r.audioUnmute,
 				ProcedureAudioToggleMute: r.audioToggleMute,
 				ProcedureAudioIsMuted:    r.audioIsMuted,
-				ProcedureMuteSnapshot:    snapshotHandler("muted", r.audio.IsMuted),
-				ProcedureMuteMethod:      methodHandler(r.audio.Mute),
-				ProcedureUnmuteMethod:    methodHandler(r.audio.Unmute),
+				ProcedureMuteProperty:    propertyHandler(r.muted),
+				ProcedureMuteMethod:      methodHandler(func() error { return r.setMuted(true) }),
+				ProcedureUnmuteMethod:    methodHandler(func() error { return r.setMuted(false) }),
 			}},
 		)
 		// Some desktops, such as Xfce, can lock the screen but not tell whether it is locked.
@@ -182,7 +184,7 @@ func (r *RemoteControl) apps() []*app {
 		if r.screen.HasBrightness() {
 			apps = append(apps, &app{
 				ID: brightnessAppID, Name: "Brightness", DefaultOff: true, procedures: map[string]appkit.Handler{
-					ProcedureBrightnessProperty:  integerHandler(r.brightness),
+					ProcedureBrightnessProperty:  propertyHandler(r.brightness),
 					ProcedureScreenBrightnessGet: r.brightnessGet,
 					ProcedureScreenBrightnessSet: r.brightnessSet,
 				},
@@ -376,15 +378,21 @@ func (r *RemoteControl) playerAction(all func() error, one func(string) error) a
 }
 
 func (r *RemoteControl) audioMute(_ context.Context, _ []byte) (any, error) {
-	return nil, r.audio.Mute()
+	return nil, r.setMuted(true)
 }
 
 func (r *RemoteControl) audioUnmute(_ context.Context, _ []byte) (any, error) {
-	return nil, r.audio.Unmute()
+	return nil, r.setMuted(false)
 }
 
 func (r *RemoteControl) audioToggleMute(_ context.Context, _ []byte) (any, error) {
-	return r.audio.ToggleMute()
+	state, err := r.muted.Update(func(muted bool) bool { return !muted })
+	return state.Value, err
+}
+
+func (r *RemoteControl) setMuted(muted bool) error {
+	_, err := r.muted.Set(muted)
+	return err
 }
 
 func (r *RemoteControl) audioIsMuted(_ context.Context, _ []byte) (any, error) {
@@ -411,7 +419,7 @@ func (r *RemoteControl) screenshotPermission(_ context.Context, _ []byte) (any, 
 	return nil, err
 }
 
-func integerHandler(property *provider.Integer) appkit.Handler {
+func propertyHandler[T comparable](property *provider.Property[T]) appkit.Handler {
 	return func(_ context.Context, req []byte) (any, error) {
 		if len(req) == 0 {
 			return property.Read()
@@ -419,7 +427,7 @@ func integerHandler(property *provider.Integer) appkit.Handler {
 		var edit struct {
 			Epoch string `json:"epoch"`
 			Base  uint64 `json:"base_revision"`
-			Value *int   `json:"value"`
+			Value *T     `json:"value"`
 		}
 		if err := decodeRequest(req, &edit); err != nil {
 			return nil, err
@@ -484,6 +492,8 @@ func (r *RemoteControl) controlMedia(method string) appkit.Handler {
 	}
 }
 
+const typeBoolean = "boolean"
+
 // property is the type of a service's value.
 type property struct {
 	Type     string `json:"type"`
@@ -523,11 +533,11 @@ func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
 		}
 	}
 	flag := func(name string) map[string]property {
-		return map[string]property{name: {Type: "boolean"}}
+		return map[string]property{name: {Type: typeBoolean}}
 	}
 	media := map[string]property{}
 	for _, name := range []string{"available", "playing", "has_art", "can_play_pause", "can_next", "can_previous"} {
-		media[name] = property{Type: "boolean"}
+		media[name] = property{Type: typeBoolean}
 	}
 	for _, name := range []string{"id", "player", "title", "artist", "album", "art"} {
 		media[name] = property{Type: "string"}
@@ -542,14 +552,15 @@ func (r *RemoteControl) describe(_ context.Context, _ []byte) (any, error) {
 			Description: description{ID: "io.meshine.audio/1", Properties: percent("volume")},
 			Routes:      map[string]string{"volume": ProcedureVolumeProperty},
 		}},
-		{ProcedureMuteSnapshot, service{
+		{ProcedureMuteProperty, service{
 			Capability: "audio",
 			Description: description{
-				ID: "io.meshine.mute/1", Properties: flag("muted"),
-				Methods: map[string]method{"mute": {}, "unmute": {}},
+				ID:         "io.meshine.mute/1",
+				Properties: map[string]property{"muted": {Type: typeBoolean, Writable: true}},
+				Methods:    map[string]method{"mute": {}, "unmute": {}},
 			},
-			Snapshot: ProcedureMuteSnapshot,
-			Methods:  map[string]string{"mute": ProcedureMuteMethod, "unmute": ProcedureUnmuteMethod},
+			Routes:  map[string]string{"muted": ProcedureMuteProperty},
+			Methods: map[string]string{"mute": ProcedureMuteMethod, "unmute": ProcedureUnmuteMethod},
 		}},
 		{ProcedureLockMethod, service{
 			Capability:  screenAppID,

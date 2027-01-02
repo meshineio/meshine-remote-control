@@ -13,6 +13,13 @@ import (
 	"github.com/xconnio/remotecontrol-app/internal/provider"
 )
 
+const baseRevision = "base_revision"
+
+// editOf starts an edit based on state.
+func editOf[T comparable](state provider.State[T]) map[string]any {
+	return map[string]any{"epoch": state.Epoch, baseRevision: state.Revision}
+}
+
 type mixer struct{ channels proto.ChannelVolumes }
 
 func (*mixer) Close() {}
@@ -40,16 +47,16 @@ func TestVolumeProperty(t *testing.T) {
 	audio := remotecontrol.AudioForTest(device)
 	r := remotecontrol.New(nil, nil, audio, true)
 	require.NoError(t, r.Register(sessions[0]))
-	request := func(req any) provider.State {
+	request := func(req any) provider.State[int] {
 		data, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, req)
 		require.NoError(t, err)
-		var state provider.State
+		var state provider.State[int]
 		require.NoError(t, json.Unmarshal(data, &state))
 		return state
 	}
 	first := request(nil)
 	require.Equal(t, 50, first.Value)
-	edit := map[string]any{"epoch": first.Epoch, "base_revision": first.Revision}
+	edit := editOf(first)
 	_, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, edit)
 	require.Error(t, err)
 	edit["value"] = 75
@@ -58,7 +65,7 @@ func TestVolumeProperty(t *testing.T) {
 	require.Equal(t, proto.ChannelVolumes{49152, 24576}, device.channels)
 	edit["value"] = 0
 	require.True(t, request(edit).Conflict)
-	edit["base_revision"] = next.Revision
+	edit[baseRevision] = next.Revision
 	require.Zero(t, request(edit).Value)
 	require.Equal(t, proto.ChannelVolumes{0, 0}, device.channels)
 	require.NoError(t, audio.SetVolume(100))
@@ -86,10 +93,11 @@ func TestRefusedVolumeChange(t *testing.T) {
 	require.NoError(t, r.Register(sessions[0]))
 	data, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, nil)
 	require.NoError(t, err)
-	var state provider.State
+	var state provider.State[int]
 	require.NoError(t, json.Unmarshal(data, &state))
 
-	edit := map[string]any{"epoch": state.Epoch, "base_revision": state.Revision, "value": 80}
+	edit := editOf(state)
+	edit["value"] = 80
 	data, err = call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, edit)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"rejected":true}`, string(data))
@@ -141,8 +149,34 @@ func TestMuteService(t *testing.T) {
 	} {
 		_, err := call(t, sessions[1], step.method, []any{})
 		require.NoError(t, err)
-		data, err := call(t, sessions[1], remotecontrol.ProcedureMuteSnapshot, nil)
-		require.NoError(t, err)
-		require.JSONEq(t, fmt.Sprintf(`{"muted":%t}`, step.muted), string(data))
+		require.Equal(t, step.muted, device.muted)
 	}
+
+	request := func(req any) provider.State[bool] {
+		data, err := call(t, sessions[1], remotecontrol.ProcedureMuteProperty, req)
+		require.NoError(t, err)
+		var state provider.State[bool]
+		require.NoError(t, json.Unmarshal(data, &state))
+		return state
+	}
+	first := request(nil)
+	require.False(t, first.Value)
+	edit := editOf(first)
+	edit["value"] = true
+	require.True(t, request(edit).Value)
+	require.True(t, device.muted)
+	edit["value"] = false
+	require.True(t, request(edit).Conflict)
+	require.True(t, device.muted)
+	// Other ways to change it also make the earlier edit stale, even if the value ends up the same.
+	_, err := call(t, sessions[1], remotecontrol.ProcedureUnmuteMethod, []any{})
+	require.NoError(t, err)
+	edit[baseRevision] = request(nil).Revision
+	for range 2 {
+		_, err = call(t, sessions[1], remotecontrol.ProcedureAudioToggleMute, nil)
+		require.NoError(t, err)
+	}
+	edit["value"] = true
+	require.True(t, request(edit).Conflict)
+	require.False(t, device.muted)
 }
