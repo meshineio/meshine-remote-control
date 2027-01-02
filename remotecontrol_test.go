@@ -233,6 +233,19 @@ func TestDescribeEnabledProperties(t *testing.T) {
  "capability":"screen",
  "service":{"id":"io.meshine.lock/1","methods":{"lock":{}}},
  "methods":{"lock":"com.deskconn.remotecontrol.screen.lock.method"}
- }]`, string(data))
+ },{
+ "capability":"media-player",
+ "service":{"id":"io.meshine.media/1","properties":{
+ "available":{"type":"boolean"},"playing":{"type":"boolean"},"player":{"type":"string"},"id":{"type":"string"},
+ "title":{"type":"string"},"artist":{"type":"string"},"album":{"type":"string"},
+ "has_art":{"type":"boolean"},"art":{"type":"string"},
+ "can_play_pause":{"type":"boolean"},"can_next":{"type":"boolean"},"can_previous":{"type":"boolean"}
+ },"methods":{"play_pause":{"args":["string"]},"next":{"args":["string"]},"previous":{"args":["string"]}}},
+ "snapshot":"com.deskconn.remotecontrol.mpris.media.snapshot",
+ "methods":{
+ "play_pause":"com.deskconn.remotecontrol.mpris.playpause.method",
+ "next":"com.deskconn.remotecontrol.mpris.next.method",
+ "previous":"com.deskconn.remotecontrol.mpris.previous.method"
+ }}]`, string(data))
 	}
 }
